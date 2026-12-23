@@ -1,5 +1,10 @@
 # CORTEX Night Shift Crew
 
+> **Development repository:** [jayvee2010/cortex-nightshift-crew](https://github.com/jayvee2010/cortex-nightshift-crew). This repository is a copy of [GaneshNair007/cortex-nightshift-crew](https://github.com/GaneshNair007/cortex-nightshift-crew); original project contributions, Tirion sessions and historical evidence remain credited to their actual authors. The new recovery and remediation safety work is documented in [draft PR #1](https://github.com/jayvee2010/cortex-nightshift-crew/pull/1) and [engineering status](docs/competition/DEC23_ENGINEERING_STATUS.md) and was written with GPT-6, **not Tirion**.
+>
+> **Verification boundary:** The SonarQube project and historical gate shown below belong to the GaneshNair007 project. They do **not** establish that this copy's new commits or `main` have been scanned and passed. Configure and validate a SonarQube project for this repository before claiming an independent qualifying gate. New draft PR changes are unmerged and live Omega/Tirion integration tests have not been independently completed.
+
+
 A standalone, **WeMakeDevs Night Shift** (Dec 17–23, 2026) autonomous overnight SRE agent crew using **Future AGI Omega**, an optional **Sonar Tirion** worker, and **SonarQube Cloud**.
 
 - **Target repository maintained overnight:** [`GaneshNair007/CORTEX-CLOUD-AUTOPILOT-`](https://github.com/GaneshNair007/CORTEX-CLOUD-AUTOPILOT-) (frozen pre-event workload; no code copied into this repo)
@@ -39,7 +44,7 @@ npm run report:html
 # Python runner & tests
 python -m pip install -r requirements.txt
 Copy-Item .env.example .env
-python -m pytest backend/tests/test_nightshift.py -v
+python -m pytest backend/tests/test_nightshift.py backend/tests/test_issue_memory_durability.py backend/tests/test_remediation_safety.py -v
 ```
 
 ### Run a 6+ hour unattended shift
