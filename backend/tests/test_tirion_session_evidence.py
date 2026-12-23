@@ -36,3 +36,20 @@ def test_plain_json_or_zero_tool_calls_are_not_accepted():
 
 def test_failed_process_is_not_success():
     assert _invoke("failed", code=1)["status"] == "failed"
+
+def test_worker_does_not_inherit_repo_tokens(monkeypatch):
+    monkeypatch.setenv("SONAR_TOKEN", "sonar-restricted")
+    monkeypatch.setenv("GITHUB_TOKEN", "github-restricted")
+    monkeypatch.setenv("OMEGA_BEARER_TOKEN", "omega-restricted")
+    monkeypatch.setenv("GROQ_API_KEY", "provider-credential")
+    with patch("backend.nightshift.tirion_worker._find_tirion_bin", return_value="tirion"), patch(
+        "backend.nightshift.tirion_worker.subprocess.run",
+        return_value=SimpleNamespace(returncode=1, stdout="", stderr=""),
+    ) as cli:
+        run_tirion_prompt("Review safe docs")
+    options = cli.call_args.kwargs
+    assert "SONAR_TOKEN" not in options["env"]
+    assert "GITHUB_TOKEN" not in options["env"]
+    assert "OMEGA_BEARER_TOKEN" not in options["env"]
+    assert options["env"]["GROQ_API_KEY"] == "provider-credential"
+    assert not any(cli.call_args.args[0][i + 1] == "shell" for i, flag in enumerate(cli.call_args.args[0][:-1]) if flag == "--allow-tool")

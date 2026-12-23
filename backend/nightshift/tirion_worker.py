@@ -66,12 +66,22 @@ def run_tirion_prompt(
     compact_inst = REPO_ROOT / "nightshift" / "tirion" / "compact_instructions.md"
     if compact_mode and compact_inst.exists():
         cmd.extend(["--instructions-file", str(compact_inst), "--no-subagents"])
-        for tool_name in ("read_slice", "apply_patch", "write_file", "list_dir", "grep", "shell"):
+        # Do not give the autonomous worker an unrestricted shell by default.
+        # Necessary build checks are executed by the independent verifier below.
+        for tool_name in ("read_slice", "apply_patch", "write_file", "list_dir", "grep"):
             cmd.extend(["--allow-tool", tool_name])
     cmd.extend(["--format", "result-json", "--prompt", safe_prompt])
     try:
+        # Keep CI / repo / Sonar credentials away from the model-facing process.
+        # Model provider credentials remain available only if explicitly configured.
+        sensitive = {"SONAR_TOKEN", "GITHUB_TOKEN", "GH_TOKEN",
+                     "OMEGA_BEARER_TOKEN", "CORTEX_OPERATOR_TOKEN",
+                     "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"}
+        worker_env = {key: value for key, value in os.environ.items()
+                      if key.upper() not in sensitive}
         completed = subprocess.run(
             cmd,
+            env=worker_env,
             cwd=str(work_dir),
             capture_output=True,
             text=True,
