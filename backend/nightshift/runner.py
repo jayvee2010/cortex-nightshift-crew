@@ -111,8 +111,8 @@ def load_checkpoint(checkpoint_path: Path = DEFAULT_CHECKPOINT_PATH) -> Optional
         return None
     try:
         return json.loads(checkpoint_path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        return None
+    except (json.JSONDecodeError, OSError, TypeError, ValueError) as exc:
+        raise RuntimeError(f"Checkpoint corrupt or unreadable; original retained: {checkpoint_path}") from exc
 
 
 def _default_health_check(service: str) -> Dict[str, Any]:
@@ -133,10 +133,24 @@ def _default_health_check(service: str) -> Dict[str, Any]:
     }
 
 
-def _append_log(log_path: Path, entry: Dict[str, Any]) -> None:
+def _append_log(log_path: Path, entry: Dict[str, Any]) -> bool:
+    """Append once per cycle ID. Reject corrupt evidence; never truncate history."""
     log_path.parent.mkdir(parents=True, exist_ok=True)
+    if log_path.exists():
+        for raw in log_path.read_text(encoding="utf-8").splitlines():
+            if not raw.strip():
+                continue
+            try:
+                previous = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                raise RuntimeError(f"Run log is corrupt; original retained: {log_path}") from exc
+            if previous.get("cycle_id") == entry["cycle_id"]:
+                return False
     with log_path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(entry) + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+    return True
 
 
 def run_single_cycle(
@@ -257,11 +271,16 @@ def run_single_cycle(
         _save_checkpoint(checkpoint_path, state)
 
     audit = state["audit"]
+    current_status = audit.get("status", "ok")
+    if state.get("omega", {}).get("status") in ("error", "timeout", "failed"):
+        current_status = "degraded"
+    if enable_remediation and state.get("remediation", {}).get("status", "").startswith("blocked"):
+        current_status = "degraded"
     entry: Dict[str, Any] = {
         "cycle_id": cycle_id,
         "timestamp": _now_iso(),
         "service": service,
-        "status": audit.get("status", "ok"),
+        "status": current_status,
         "resumed_from_checkpoint": resumed,
         "completed_steps": list(completed),
         "policy_rules_loaded": audit.get("policy_rules_loaded", 0),
