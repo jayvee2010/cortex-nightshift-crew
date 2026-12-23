@@ -118,6 +118,14 @@ def remediate_sonar_issue(
             "pr_opened": False,
         }
 
+    if record and ledger and not ledger.claim(record.id):
+        return {
+            "status": "skipped_claimed_elsewhere",
+            "issue_id": record.id,
+            "risk": risk_info["risk"],
+            "pr_opened": False,
+        }
+
     # An independent Git worktree prevents Tirion from switching or altering the operator's checkout.
     # Never reuse a pre-existing fix branch; an interrupted external action requires human reconciliation.
     expected = component.split(":", 1)[-1].replace("\\", "/")

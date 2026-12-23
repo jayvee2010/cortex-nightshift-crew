@@ -223,10 +223,29 @@ class IssueMemoryLedger:
             IssueStatus.VERIFIED.value,
             IssueStatus.TESTS_PASSED.value,
             IssueStatus.PR_CREATED.value,
+            IssueStatus.FIXING.value,
             IssueStatus.ESCALATED.value,
             IssueStatus.BLOCKED.value,
             IssueStatus.DEFERRED.value,
         }
+
+    def claim(self, issue_id: str) -> bool:
+        """Atomically claim a triaged issue before any worktree or external side effect.
+
+        An interrupted claim remains FIXING and must be reconciled manually.
+        """
+        with self._exclusive():
+            self.load()
+            rec = self.records.get(issue_id)
+            if rec is None or rec.status not in {
+                IssueStatus.TRIAGED.value, IssueStatus.DISCOVERED.value
+            }:
+                return False
+            rec.status = IssueStatus.FIXING.value
+            rec.updated_at = datetime.now(timezone.utc).isoformat()
+            rec.history.append({"at": rec.updated_at, "from": IssueStatus.TRIAGED.value, "to": rec.status})
+            self._save_unlocked()
+            return True
 
     def transition(
         self,
