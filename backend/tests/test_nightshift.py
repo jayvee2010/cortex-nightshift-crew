@@ -213,6 +213,8 @@ def test_remediation_loop_blocks_pr_when_tests_fail(tmp_path: Path):
 
     def fake_cmd(cmd: list[str], cwd: Path):
         calls.append(cmd)
+        if cmd[:3] == ["git", "status", "--porcelain"]:
+            return 0, " M backend/foo.py"
         if "pytest" in cmd:
             return 1, "1 failed"
         return 0, "ok"

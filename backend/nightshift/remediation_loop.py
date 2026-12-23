@@ -112,7 +112,7 @@ def remediate_sonar_issue(
 
     # An independent Git worktree prevents Tirion from switching or altering the operator's checkout.
     # Never reuse a pre-existing fix branch; an interrupted external action requires human reconciliation.
-    expected = component.split(":", 1)[-1].replace("\\\\", "/")
+    expected = component.split(":", 1)[-1].replace("\\", "/")
     approved = PurePosixPath(expected)
     if (not expected or approved.is_absolute() or ".." in approved.parts
             or expected.startswith(".git/") or expected == ".git"):
