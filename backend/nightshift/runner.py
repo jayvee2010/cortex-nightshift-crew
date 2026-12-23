@@ -210,7 +210,7 @@ def run_single_cycle(
         _save_checkpoint(checkpoint_path, state)
 
     if "tirion_handoff" not in completed:
-        if enable_tirion:
+        if enable_tirion and not enable_remediation:
             sonar_info = state.get("sonarqube", {})
             top_issues = sonar_info.get("top_issues", [])
             issue_hint = (
@@ -225,7 +225,10 @@ def run_single_cycle(
             )
             state["tirion"] = run_tirion_prompt(tirion_prompt)
         else:
-            state["tirion"] = {"executed": False, "status": "skipped_disabled"}
+            state["tirion"] = {
+                "executed": False,
+                "status": "delegated_to_remediation" if enable_remediation else "skipped_disabled",
+            }
         completed.append("tirion_handoff")
         state["updated_at"] = _now_iso()
         _save_checkpoint(checkpoint_path, state)

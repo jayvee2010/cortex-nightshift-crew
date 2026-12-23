@@ -62,6 +62,8 @@ def fetch_sonar_status(
             for issue in idata.get("issues", [])[:5]:
                 top.append(
                     {
+                        "key": issue.get("key", ""),
+                        "project": key,
                         "severity": issue.get("severity", "INFO"),
                         "rule": issue.get("rule", ""),
                         "component": issue.get("component", ""),
