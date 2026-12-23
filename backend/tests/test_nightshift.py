@@ -398,6 +398,8 @@ def test_remediation_loop_self_heals_on_second_attempt(tmp_path):
         return {"executed": True, "status": "ok"}
 
     def fake_cmd(cmd, cwd):
+        if cmd[:3] == ["git", "status", "--porcelain"]:
+            return 0, " M src/adapters/sonar.ts"
         if "pytest" in cmd:
             pytest_attempts["n"] += 1
             if pytest_attempts["n"] == 1:
@@ -415,5 +417,5 @@ def test_remediation_loop_self_heals_on_second_attempt(tmp_path):
     )
     assert res["attempts"] == 2
     assert "AssertionError: expected True got False" in prompts[1]
-    assert ledger.summary()["verified"] == 1
+    assert ledger.summary()["tests_passed"] == 1
 
