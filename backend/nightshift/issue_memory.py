@@ -189,6 +189,16 @@ class IssueMemoryLedger:
             self.load()
             if fp in self.records:
                 return self.records[fp]
+            # Keep pre-upgrade IDs: old ledgers used rule/component/line.
+            # Match a legacy record by stable semantic fields without rewriting its key.
+            rule = str(issue.get("rule") or "").strip().lower()
+            component = str(issue.get("component") or "").strip().replace("\\", "/").lower()
+            message = re.sub(r"\s+", " ", str(issue.get("message") or "").strip().lower())
+            for historical in self.records.values():
+                if (historical.rule.strip().lower() == rule
+                        and historical.component.strip().replace("\\", "/").lower() == component
+                        and re.sub(r"\s+", " ", historical.message.strip().lower()) == message):
+                    return historical
             risk_info = classify_issue_risk(issue)
             rec = IssueRecord(
                 id=fp,

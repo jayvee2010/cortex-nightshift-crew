@@ -47,3 +47,22 @@ def test_existing_lock_fails_closed(tmp_path):
     with pytest.raises(RuntimeError, match="locked"):
         ledger.register({"rule": "r", "component": "file.md", "message": "m"})
     assert lock.exists() and not path.exists()
+
+def test_legacy_record_preserved_when_line_moves(tmp_path):
+    import hashlib
+    import json
+    path = tmp_path / "ledger.json"
+    issue = {"rule": "python:S100", "component": "repo:src/legacy.py", "message": "old problem", "line": 8}
+    old_id = "NSI-" + hashlib.sha256(b"python:s100:repo:src/legacy.py:8").hexdigest()[:12]
+    record = {
+        "id": old_id, "rule": issue["rule"], "component": issue["component"],
+        "message": issue["message"], "line": 8, "risk": "MEDIUM",
+        "policy_action": "draft_pr", "status": "verified"
+    }
+    path.write_text(json.dumps({"issues": {old_id: record}}), encoding="utf-8")
+    ledger = IssueMemoryLedger(path)
+    issue["line"] = 99
+    recovered = ledger.register(issue)
+    assert recovered.id == old_id
+    assert not ledger.should_process(recovered.id)
+    assert len(IssueMemoryLedger(path).records) == 1
