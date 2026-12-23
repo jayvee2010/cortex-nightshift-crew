@@ -195,6 +195,17 @@ class IssueMemoryLedger:
             component = str(issue.get("component") or "").strip().replace("\\", "/").lower()
             message = re.sub(r"\s+", " ", str(issue.get("message") or "").strip().lower())
             for historical in self.records.values():
+                # Only *old-format* issue IDs qualify for legacy migration.
+                # A newer source-sensitive finding must reopen after its
+                # source fingerprint changes.
+                legacy_component = historical.component.strip().replace("\\", "/").lower()
+                legacy_rule = historical.rule.strip().lower()
+                legacy_line = str(historical.line or "")
+                legacy_id = "NSI-" + hashlib.sha256(
+                    f"{legacy_rule}:{legacy_component}:{legacy_line}".encode("utf-8")
+                ).hexdigest()[:12]
+                if historical.id != legacy_id:
+                    continue
                 if (historical.rule.strip().lower() == rule
                         and historical.component.strip().replace("\\", "/").lower() == component
                         and re.sub(r"\s+", " ", historical.message.strip().lower()) == message):
@@ -223,10 +234,29 @@ class IssueMemoryLedger:
             IssueStatus.VERIFIED.value,
             IssueStatus.TESTS_PASSED.value,
             IssueStatus.PR_CREATED.value,
+            IssueStatus.FIXING.value,
             IssueStatus.ESCALATED.value,
             IssueStatus.BLOCKED.value,
             IssueStatus.DEFERRED.value,
         }
+
+    def claim(self, issue_id: str) -> bool:
+        """Atomically claim a triaged issue before any worktree or external side effect.
+
+        An interrupted claim remains FIXING and must be reconciled manually.
+        """
+        with self._exclusive():
+            self.load()
+            rec = self.records.get(issue_id)
+            if rec is None or rec.status not in {
+                IssueStatus.TRIAGED.value, IssueStatus.DISCOVERED.value
+            }:
+                return False
+            rec.status = IssueStatus.FIXING.value
+            rec.updated_at = datetime.now(timezone.utc).isoformat()
+            rec.history.append({"at": rec.updated_at, "from": IssueStatus.TRIAGED.value, "to": rec.status})
+            self._save_unlocked()
+            return True
 
     def transition(
         self,

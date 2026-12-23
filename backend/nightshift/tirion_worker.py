@@ -7,6 +7,8 @@ Never invents execution results when the CLI is absent.
 from __future__ import annotations
 
 import os
+import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -64,12 +66,22 @@ def run_tirion_prompt(
     compact_inst = REPO_ROOT / "nightshift" / "tirion" / "compact_instructions.md"
     if compact_mode and compact_inst.exists():
         cmd.extend(["--instructions-file", str(compact_inst), "--no-subagents"])
-        for tool_name in ("read_slice", "apply_patch", "write_file", "list_dir", "grep", "shell"):
+        # Do not give the autonomous worker an unrestricted shell by default.
+        # Necessary build checks are executed by the independent verifier below.
+        for tool_name in ("read_slice", "apply_patch", "write_file", "list_dir", "grep"):
             cmd.extend(["--allow-tool", tool_name])
-    cmd.extend(["--prompt", safe_prompt])
+    cmd.extend(["--format", "result-json", "--prompt", safe_prompt])
     try:
+        # Keep CI / repo / Sonar credentials away from the model-facing process.
+        # Model provider credentials remain available only if explicitly configured.
+        sensitive = {"SONAR_TOKEN", "GITHUB_TOKEN", "GH_TOKEN",
+                     "OMEGA_BEARER_TOKEN", "CORTEX_OPERATOR_TOKEN",
+                     "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"}
+        worker_env = {key: value for key, value in os.environ.items()
+                      if key.upper() not in sensitive}
         completed = subprocess.run(
             cmd,
+            env=worker_env,
             cwd=str(work_dir),
             capture_output=True,
             text=True,
@@ -77,13 +89,27 @@ def run_tirion_prompt(
             check=False,
             shell=False,
         )
-        return {
-            "executed": True,
-            "status": "ok" if completed.returncode == 0 else "failed",
-            "returncode": completed.returncode,
-            "stdout_tail": completed.stdout[-2000:],
-            "stderr_tail": completed.stderr[-1000:],
-        }
+        # A plain-text answer is not evidence that Tirion performed engineering work.
+        # No raw CLI output is returned: it may contain a secret from the workspace.
+        evidence = None
+        try:
+            parsed = json.loads(completed.stdout.strip())
+            session_id = parsed.get("session_id")
+            calls = parsed.get("tools", {}).get("successes")
+            if (parsed.get("outcome", {}).get("status") == "completed"
+                    and parsed.get("exit_code") == 0
+                    and isinstance(session_id, str)
+                    and re.fullmatch(r"sess_[a-f0-9]+", session_id, flags=re.I)
+                    and type(calls) is int and calls > 0):
+                evidence = {"session_id": session_id, "successful_tools": calls}
+        except (ValueError, TypeError, AttributeError):
+            pass
+        if completed.returncode != 0:
+            return {"executed": True, "status": "failed", "returncode": completed.returncode}
+        if evidence is None:
+            return {"executed": True, "status": "unverified_session", "returncode": 0,
+                    "reason": "No verifiable native Tirion tool-call session evidence."}
+        return {"executed": True, "status": "ok", "returncode": 0, **evidence}
     except subprocess.TimeoutExpired:
         return {
             "executed": True,

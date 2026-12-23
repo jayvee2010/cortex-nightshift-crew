@@ -21,8 +21,8 @@ def load_run_log(log_path: Path = DEFAULT_LOG_PATH) -> List[Dict[str, Any]]:
             continue
         try:
             entries.append(json.loads(line))
-        except json.JSONDecodeError:
-            continue
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Corrupt morning report source log: {log_path}") from exc
     return entries
 
 
@@ -34,6 +34,16 @@ def build_morning_report(entries: List[Dict[str, Any]]) -> Dict[str, Any]:
     error_cycles = sum(1 for e in entries if e.get("status") == "error")
     omega_dispatched = sum(1 for e in entries if e.get("omega", {}).get("dispatched") is True)
     blocked_actions = sum(int(e.get("blocked_actions", 0)) for e in entries)
+    remediation_outcomes = [
+        outcome for entry in entries
+        for outcome in entry.get("remediation", {}).get("outcomes", [])
+        if isinstance(outcome, dict)
+    ]
+    remediation_attempted = sum(int(e.get("remediation", {}).get("processed", 0)) for e in entries)
+    remediation_draft_prs = sum(1 for o in remediation_outcomes if o.get("pr_opened") is True)
+    remediation_blocked = sum(1 for o in remediation_outcomes if str(o.get("status", "")).startswith(("blocked", "deferred", "rejected", "error")))
+    # A successful draft proposal is NOT a Sonar-verified fix.
+    sonar_verified_fixes = sum(1 for o in remediation_outcomes if o.get("status") == "verified_exact_sonar_revision")
 
     started_at = entries[0].get("timestamp") if entries else None
     ended_at = entries[-1].get("timestamp") if entries else None
@@ -57,6 +67,10 @@ def build_morning_report(entries: List[Dict[str, Any]]) -> Dict[str, Any]:
         f"| Error cycles | {error_cycles} |",
         f"| Omega runs dispatched | {omega_dispatched} |",
         f"| Unsafe actions blocked by policy | {blocked_actions} |",
+        f"| Remediation finding decisions | {remediation_attempted} |",
+        f"| Draft PRs proposed (not merged) | {remediation_draft_prs} |",
+        f"| Blocked/rejected remediation outcomes | {remediation_blocked} |",
+        f"| Exact-revision SonarQube verified fixes | {sonar_verified_fixes} |",
         "",
         "## Integration Status (Latest Cycle)",
         "",
@@ -75,6 +89,16 @@ def build_morning_report(entries: List[Dict[str, Any]]) -> Dict[str, Any]:
     else:
         lines.append("- No cycles recorded yet. Run `python -m backend.nightshift.runner --cycles 1` to generate a baseline log.")
 
+    lines.extend(["", "## Remediation decisions", ""])
+    if remediation_outcomes:
+        for outcome in remediation_outcomes[:20]:
+            lines.append(
+                "- **" + str(outcome.get("status", "unknown")) + "**"
+                + (": " + str(outcome.get("branch")) if outcome.get("branch") else "")
+                + (" (draft PR created)" if outcome.get("pr_opened") else "")
+            )
+    else:
+        lines.append("No remediation outcomes were recorded; disabled or no eligible findings.")
     lines.extend(["", "## Cycle Log", ""])
     if entries:
         lines.append("| # | Cycle ID | Timestamp | Service | Status | Omega | Summary |")
@@ -110,6 +134,10 @@ def build_morning_report(entries: List[Dict[str, Any]]) -> Dict[str, Any]:
         "error_cycles": error_cycles,
         "omega_dispatched": omega_dispatched,
         "blocked_actions": blocked_actions,
+        "remediation_attempted": remediation_attempted,
+        "remediation_draft_prs": remediation_draft_prs,
+        "remediation_blocked": remediation_blocked,
+        "sonar_verified_fixes": sonar_verified_fixes,
         "markdown": markdown,
     }
 

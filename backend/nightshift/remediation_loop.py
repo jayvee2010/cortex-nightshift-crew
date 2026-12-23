@@ -9,6 +9,7 @@ Safety invariants:
 from __future__ import annotations
 
 import hashlib
+import json
 import tempfile
 from pathlib import PurePosixPath
 import re
@@ -35,8 +36,16 @@ def _safe_branch_name(rule: str, component: str) -> str:
 
 
 def _default_run_cmd(cmd: list[str], cwd: Path) -> tuple[int, str]:
-    proc = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True, check=False, shell=False)
-    return proc.returncode, (proc.stdout + "\n" + proc.stderr)[-1500:]
+    try:
+        proc = subprocess.run(
+            cmd, cwd=str(cwd), capture_output=True, text=True,
+            check=False, shell=False, timeout=120,
+        )
+        return proc.returncode, (proc.stdout + "\n" + proc.stderr)[-1500:]
+    except subprocess.TimeoutExpired:
+        return 124, "Command timed out; external side effects must be reconciled before retry."
+    except OSError as exc:
+        return 127, f"Command could not start: {type(exc).__name__}"
 
 
 def remediate_sonar_issue(
@@ -117,10 +126,25 @@ def remediate_sonar_issue(
     if (not expected or approved.is_absolute() or ".." in approved.parts
             or expected.startswith(".git/") or expected == ".git"):
         return {"status": "blocked_invalid_target_path", "pr_opened": False}
+    # Validate the target before claiming it: invalid paths must not strand the issue.
+    if record and ledger and not ledger.claim(record.id):
+        return {
+            "status": "skipped_claimed_elsewhere", "issue_id": record.id,
+            "risk": risk_info["risk"], "pr_opened": False,
+        }
     workspace = Path(tempfile.mkdtemp(prefix="cortex-nightshift-worktree-"))
     rc, out = cmd_runner(["git", "worktree", "add", "--detach", str(workspace), "HEAD"], repo_root)
     if rc != 0:
         return {"status": "error_worktree_create", "detail": out, "pr_opened": False, "workspace": str(workspace)}
+    # Validate AFTER checkout populates the worktree. Before checkout, a
+    # tracked symlink could not yet be detected and might escape the sandbox.
+    candidate = workspace / expected
+    try:
+        candidate.resolve().relative_to(workspace.resolve())
+        if candidate.is_symlink():
+            raise ValueError("Tracked symlink is not an approved editing target")
+    except ValueError:
+        return {"status": "blocked_symlink_or_outside_target", "pr_opened": False, "workspace": str(workspace)}
     rc, out = cmd_runner(["git", "switch", "-c", branch], workspace)
     if rc != 0:
         return {"status": "error_branch_create", "branch": branch, "detail": out, "pr_opened": False, "workspace": str(workspace)}
@@ -170,13 +194,39 @@ def remediate_sonar_issue(
             last_failure_status = "rejected_unapproved_diff"
             last_failure_detail = "Diff includes no approved edits or changes outside the finding target."
             break
-        test_rc, test_out = cmd_runner(["python", "-m", "pytest", "backend/tests/test_nightshift.py", "-q"], workspace)
+        diff_rc, diff_out = cmd_runner(["git", "diff", "--check", "HEAD", "--", expected], workspace)
+        if diff_rc != 0:
+            last_failure_status = "rejected_invalid_diff"
+            last_failure_detail = diff_out
+            break
+        # Run tests belonging to the actual TARGET checkout, not tests from the
+        # CORTEX orchestrator repository which might not exist in that checkout.
+        package_path = workspace / "package.json"
+        test_cmd = ["python", "-m", "pytest", "-q"]
+        if package_path.is_file():
+            try:
+                scripts = json.loads(package_path.read_text(encoding="utf-8")).get("scripts", {})
+            except (OSError, ValueError, AttributeError):
+                scripts = {}
+            if isinstance(scripts, dict) and isinstance(scripts.get("test"), str):
+                test_cmd = ["npm", "test", "--silent"]
+            elif isinstance(scripts, dict) and isinstance(scripts.get("typecheck"), str):
+                test_cmd = ["npm", "run", "typecheck"]
+            else:
+                last_failure_status = "rejected_no_project_verification"
+                last_failure_detail = "Target package.json provides neither test nor typecheck."
+                break
+        test_rc, test_out = cmd_runner(test_cmd, workspace)
         if test_rc != 0:
             last_failure_status = "rejected_tests_failed"
             last_failure_detail = test_out
             continue
 
-        sec_rc, sec_out = cmd_runner(["python", "-m", "backend.scripts.scan_secrets"], workspace)
+        # The target may be an unrelated repository without the CORTEX backend.
+        # Invoke the trusted CORTEX scanner from the orchestrator checkout.
+        sec_rc, sec_out = cmd_runner(
+            ["python", "-m", "backend.nightshift.scan_workspace", str(candidate)], REPO_ROOT
+        )
         if sec_rc != 0:
             last_failure_status = "rejected_secret_scan_failed"
             last_failure_detail = sec_out
