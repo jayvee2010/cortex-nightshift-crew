@@ -9,6 +9,7 @@ Safety invariants:
 from __future__ import annotations
 
 import hashlib
+import json
 import tempfile
 from pathlib import PurePosixPath
 import re
@@ -118,14 +119,6 @@ def remediate_sonar_issue(
             "pr_opened": False,
         }
 
-    if record and ledger and not ledger.claim(record.id):
-        return {
-            "status": "skipped_claimed_elsewhere",
-            "issue_id": record.id,
-            "risk": risk_info["risk"],
-            "pr_opened": False,
-        }
-
     # An independent Git worktree prevents Tirion from switching or altering the operator's checkout.
     # Never reuse a pre-existing fix branch; an interrupted external action requires human reconciliation.
     expected = component.split(":", 1)[-1].replace("\\", "/")
@@ -133,6 +126,12 @@ def remediate_sonar_issue(
     if (not expected or approved.is_absolute() or ".." in approved.parts
             or expected.startswith(".git/") or expected == ".git"):
         return {"status": "blocked_invalid_target_path", "pr_opened": False}
+    # Validate the target before claiming it: invalid paths must not strand the issue.
+    if record and ledger and not ledger.claim(record.id):
+        return {
+            "status": "skipped_claimed_elsewhere", "issue_id": record.id,
+            "risk": risk_info["risk"], "pr_opened": False,
+        }
     workspace = Path(tempfile.mkdtemp(prefix="cortex-nightshift-worktree-"))
     rc, out = cmd_runner(["git", "worktree", "add", "--detach", str(workspace), "HEAD"], repo_root)
     if rc != 0:
@@ -200,7 +199,24 @@ def remediate_sonar_issue(
             last_failure_status = "rejected_invalid_diff"
             last_failure_detail = diff_out
             break
-        test_rc, test_out = cmd_runner(["python", "-m", "pytest", "backend/tests/test_nightshift.py", "-q"], workspace)
+        # Run tests belonging to the actual TARGET checkout, not tests from the
+        # CORTEX orchestrator repository which might not exist in that checkout.
+        package_path = workspace / "package.json"
+        test_cmd = ["python", "-m", "pytest", "-q"]
+        if package_path.is_file():
+            try:
+                scripts = json.loads(package_path.read_text(encoding="utf-8")).get("scripts", {})
+            except (OSError, ValueError, AttributeError):
+                scripts = {}
+            if isinstance(scripts, dict) and isinstance(scripts.get("test"), str):
+                test_cmd = ["npm", "test", "--silent"]
+            elif isinstance(scripts, dict) and isinstance(scripts.get("typecheck"), str):
+                test_cmd = ["npm", "run", "typecheck"]
+            else:
+                last_failure_status = "rejected_no_project_verification"
+                last_failure_detail = "Target package.json provides neither test nor typecheck."
+                break
+        test_rc, test_out = cmd_runner(test_cmd, workspace)
         if test_rc != 0:
             last_failure_status = "rejected_tests_failed"
             last_failure_detail = test_out

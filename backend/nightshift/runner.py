@@ -113,7 +113,10 @@ def load_checkpoint(checkpoint_path: Path = DEFAULT_CHECKPOINT_PATH) -> Optional
     if not checkpoint_path.exists():
         return None
     try:
-        return json.loads(checkpoint_path.read_text(encoding="utf-8"))
+        payload = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict) or not isinstance(payload.get("completed_steps"), list) or not isinstance(payload.get("cycle_id"), str):
+            raise ValueError("Invalid checkpoint shape")
+        return payload
     except (json.JSONDecodeError, OSError, TypeError, ValueError) as exc:
         raise RuntimeError(f"Checkpoint corrupt or unreadable; original retained: {checkpoint_path}") from exc
 
