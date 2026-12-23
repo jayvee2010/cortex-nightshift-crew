@@ -194,7 +194,7 @@ def remediate_sonar_issue(
             last_failure_status = "rejected_unapproved_diff"
             last_failure_detail = "Diff includes no approved edits or changes outside the finding target."
             break
-        diff_rc, diff_out = cmd_runner(["git", "diff", "--check", "--", expected], workspace)
+        diff_rc, diff_out = cmd_runner(["git", "diff", "--check", "HEAD", "--", expected], workspace)
         if diff_rc != 0:
             last_failure_status = "rejected_invalid_diff"
             last_failure_detail = diff_out
