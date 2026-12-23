@@ -102,7 +102,10 @@ def _now_iso() -> str:
 def _save_checkpoint(checkpoint_path: Path, state: Dict[str, Any]) -> None:
     checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = checkpoint_path.with_suffix(".tmp")
-    tmp_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    with tmp_path.open("w", encoding="utf-8") as handle:
+        json.dump(state, handle, indent=2)
+        handle.flush()
+        os.fsync(handle.fileno())
     os.replace(tmp_path, checkpoint_path)
 
 
@@ -404,6 +407,8 @@ def main() -> None:
 
     if args.enable_remediation and not args.remediation_repo:
         parser.error("--enable-remediation requires --remediation-repo (trusted Git checkout)")
+    if args.enable_remediation and not os.getenv("SONAR_PROJECT_KEY"):
+        parser.error("--enable-remediation requires explicit SONAR_PROJECT_KEY")
     if args.enable_remediation and not args.enable_tirion:
         parser.error("--enable-remediation requires --enable-tirion")
     if args.reset and checkpoint_path.exists():
