@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="500" viewBox="0 0 1200 500" role="img" aria-labelledby="title description">
+<title id="title">CORTEX Night Shift Crew — Your code has a night shift</title>
+<desc id="description">A glowing midnight engineering control room with five linked AI agents, a terminal showing discovery and recovery, and a sunrise horizon.</desc>
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#070D20"/><stop offset=".52" stop-color="#101735"/><stop offset="1" stop-color="#15102F"/></linearGradient>
+  <linearGradient id="grad" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#6AFDE4"/><stop offset=".50" stop-color="#76B4FF"/><stop offset="1" stop-color="#C5A3FF"/></linearGradient>
+  <linearGradient id="panel" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#182342"/><stop offset="1" stop-color="#0B1128"/></linearGradient>
+  <radialGradient id="glow"><stop stop-color="#67F4DD" stop-opacity=".24"/><stop offset="1" stop-color="#67F4DD" stop-opacity="0"/></radialGradient>
+  <filter id="soft"><feGaussianBlur stdDeviation="14"/></filter>
+  <pattern id="grid" width="34" height="34" patternUnits="userSpaceOnUse"><path d="M34 0H0V34" fill="none" stroke="#6372AE" stroke-opacity=".12" stroke-width="1"/></pattern>
+</defs>
+<rect width="1200" height="500" rx="26" fill="url(#bg)"/>
+<rect width="1200" height="500" rx="26" fill="url(#grid)"/>
+<circle cx="910" cy="233" r="270" fill="url(#glow)"/>
+<circle cx="1110" cy="50" r="180" fill="#B691FF" opacity=".065" filter="url(#soft)"/>
+<path d="M0 421C215 394 319 462 525 427S915 396 1200 432V500H0Z" fill="#1A274C" opacity=".35"/>
+<path d="M0 459Q310 428 600 467T1200 447" fill="none" stroke="#68EEDC" stroke-opacity=".20"/>
+<g fill="#BCEBFF" opacity=".7"><circle cx="81" cy="65" r="2"/><circle cx="560" cy="54" r="1.8"/><circle cx="1145" cy="95" r="2"/><circle cx="646" cy="399" r="1.4"/><circle cx="1063" cy="435" r="1.8"/><circle cx="52" cy="324" r="1.4"/></g>
+<g transform="translate(64 76)">
+  <rect width="271" height="33" rx="16.5" fill="#183B49" stroke="#57EBD3" stroke-opacity=".55"/>
+  <circle cx="19" cy="16.5" r="5" fill="#70FFE4"><animate attributeName="opacity" values="1;.4;1" dur="2.3s" repeatCount="indefinite"/></circle>
+  <text x="35" y="22" fill="#A8FAEE" font-size="13" font-family="Arial,sans-serif" letter-spacing="2" font-weight="700">AUTONOMOUS /  NIGHT SHIFT</text>
+</g>
+<text x="64" y="181" fill="#F8FAFF" font-size="70" font-family="Arial,Helvetica,sans-serif" font-weight="800" letter-spacing="-3">YOUR CODE</text>
+<text x="64" y="261" fill="url(#grad)" font-size="68" font-family="Arial,Helvetica,sans-serif" font-weight="800" letter-spacing="-3">HAS A NIGHT</text>
+<text x="64" y="340" fill="url(#grad)" font-size="68" font-family="Arial,Helvetica,sans-serif" font-weight="800" letter-spacing="-3">SHIFT.</text>
+<text x="67" y="390" fill="#C7D4F2" font-family="Arial,sans-serif" font-size="20">5 specialised agents. One safer morning.</text>
+<text x="67" y="420" fill="#8EA3CA" font-family="Arial,sans-serif" font-size="16">Discover  /  Triage  /  Propose  /  Verify  /  Report</text>
+<g transform="translate(650 78)">
+  <rect x="10" y="11" width="486" height="333" rx="18" fill="#000" opacity=".30" filter="url(#soft)"/>
+  <rect width="486" height="333" rx="18" fill="url(#panel)" stroke="#6A92C2" stroke-opacity=".50" stroke-width="1.5"/>
+  <path d="M0 52H486" stroke="#6A92C2" stroke-opacity=".30"/>
+  <circle cx="27" cy="26" r="6" fill="#FF789B"/><circle cx="48" cy="26" r="6" fill="#F6C96D"/><circle cx="69" cy="26" r="6" fill="#69E7C8"/>
+  <text x="244" y="31" fill="#9EB5DA" font-family="monospace" font-size="13" text-anchor="middle">cortex // shift-console</text>
+  <rect x="24" y="72" width="438" height="58" rx="9" fill="#0A1531" stroke="#70F1D7" stroke-opacity=".20"/>
+  <text x="39" y="93" fill="#70F1D7" font-family="monospace" font-size="13">● SHIFT STATUS</text>
+  <text x="39" y="114" fill="#D9EEFF" font-family="monospace" font-size="14">checkpoint persisted  ✓</text>
+  <g font-family="monospace" font-size="14">
+    <text x="26" y="162" fill="#8FA4CC">$ omega inspect --shift night</text>
+    <text x="26" y="187" fill="#70F1D7">[01] scout     → finding detected</text>
+    <text x="26" y="212" fill="#94C1FF">[02] triager   → approval policy</text>
+    <text x="26" y="237" fill="#CBAEFF">[03] fixer     → isolated proposal</text>
+    <text x="26" y="262" fill="#F8CA79">[04] verifier  → checks required</text>
+    <text x="26" y="287" fill="#B8DDF6">[05] scribe    → morning handoff</text>
+  </g>
+  <rect x="25" y="302" width="437" height="15" rx="7" fill="#23365B"/>
+  <rect x="25" y="302" width="335" height="15" rx="7" fill="url(#grad)" opacity=".82"/>
+  <text x="255" y="314" fill="#061428" font-family="Arial,sans-serif" font-weight="700" text-anchor="middle" font-size="10" letter-spacing="2">ENGINEERING CREW</text>
+</g>
+<g transform="translate(665 433)" font-family="Arial,sans-serif" font-size="13" font-weight="700" letter-spacing="2">
+  <text fill="#7BEFD7">OMEGA</text><text x="112" fill="#98C7FF">TIRION</text><text x="233" fill="#D2B0FC">SONARQUBE</text>
+</g>
+<text x="1161" y="477" fill="#7185B1" font-family="monospace" font-size="11" text-anchor="end">CORTEX // WEMAKEDEVS NIGHT SHIFT 2026</text>
+</svg>

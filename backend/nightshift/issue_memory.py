@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -31,6 +34,8 @@ class IssueStatus(str, Enum):
     TRIAGED = "triaged"
     FIXING = "fixing"
     VERIFIED = "verified"
+    TESTS_PASSED = "tests_passed"
+    PR_CREATED = "pr_created"
     BLOCKED = "blocked"
     DEFERRED = "deferred"
     ESCALATED = "escalated"
@@ -47,8 +52,13 @@ def issue_fingerprint(issue: Dict[str, Any]) -> str:
     """Return a stable deterministic ID for a discovered issue."""
     rule = str(issue.get("rule", "")).strip().lower()
     component = str(issue.get("component", "")).strip().replace("\\", "/").lower()
-    line = str(issue.get("line") or "")
-    digest = hashlib.sha256(f"{rule}:{component}:{line}".encode("utf-8")).hexdigest()[:12]
+    project = str(issue.get("repository") or issue.get("project") or component.partition(":")[0]).strip().lower()
+    sonar_key = str(issue.get("key") or issue.get("sonar_key") or "").strip()
+    # Native SonarQube identifiers survive changes in message text and line location.
+    message = re.sub(r"\s+", " ", str(issue.get("message") or "").strip().lower())
+    source = str(issue.get("source_fingerprint") or "").strip()
+    identity = ["sonar", project, sonar_key] if sonar_key else ["finding", project, rule, component, message, source]
+    digest = hashlib.sha256(json.dumps(identity, ensure_ascii=False).encode("utf-8")).hexdigest()[:12]
     return f"NSI-{digest}"
 
 
@@ -106,6 +116,7 @@ class IssueRecord:
     last_error: str = ""
     branch: str = ""
     updated_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    history: List[Dict[str, Any]] = field(default_factory=list)
 
 
 class IssueMemoryLedger:
@@ -116,49 +127,93 @@ class IssueMemoryLedger:
         self.records: Dict[str, IssueRecord] = {}
         self.load()
 
+    @contextmanager
+    def _exclusive(self):
+        """Exclusive write lock. Stale locks must be reconciled, never silently bypassed."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        lock = self.path.with_name(self.path.name + ".lock")
+        try:
+            fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError as exc:
+            raise RuntimeError(f"Issue ledger locked; reconcile stale lock before retry: {lock}") from exc
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(str(os.getpid()))
+                handle.flush()
+                os.fsync(handle.fileno())
+            yield
+        finally:
+            lock.unlink(missing_ok=True)
+
     def load(self) -> None:
         if not self.path.exists():
             self.records = {}
             return
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            self.records = {}
-            return
-        items = raw.get("issues", {}) if isinstance(raw, dict) else {}
-        self.records = {
-            k: IssueRecord(**v) for k, v in items.items() if isinstance(v, dict) and "id" in v
-        }
+            if not isinstance(raw, dict) or not isinstance(raw.get("issues"), dict):
+                raise ValueError("Missing issues object")
+            records = {}
+            for key, value in raw["issues"].items():
+                if not isinstance(value, dict) or value.get("id") != key:
+                    raise ValueError("Invalid issue record")
+                records[key] = IssueRecord(**value)
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+            raise ValueError(f"Issue ledger is corrupt; original preserved: {self.path}") from exc
+        self.records = records
 
-    def save(self) -> None:
+    def _save_unlocked(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
+        tmp = self.path.with_name(self.path.name + f".{os.getpid()}.tmp")
         payload = {
             "updated_at": datetime.now(timezone.utc).isoformat(),
             "summary": self.summary(),
             "issues": {k: asdict(v) for k, v in self.records.items()},
         }
-        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        tmp.replace(self.path)
+        try:
+            with tmp.open("w", encoding="utf-8") as handle:
+                json.dump(payload, handle, indent=2)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp, self.path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    def save(self) -> None:
+        with self._exclusive():
+            self._save_unlocked()
 
     def register(self, issue: Dict[str, Any]) -> IssueRecord:
         fp = issue_fingerprint(issue)
-        if fp in self.records:
-            return self.records[fp]
-        risk_info = classify_issue_risk(issue)
-        rec = IssueRecord(
-            id=fp,
-            rule=str(issue.get("rule", "")).strip(),
-            component=str(issue.get("component", "")).strip(),
-            message=str(issue.get("message", "")).strip(),
-            line=issue.get("line") if isinstance(issue.get("line"), int) else None,
-            risk=risk_info["risk"],
-            policy_action=risk_info["policy_action"],
-            status=IssueStatus.TRIAGED.value,
-        )
-        self.records[fp] = rec
-        self.save()
-        return rec
+        with self._exclusive():
+            self.load()
+            if fp in self.records:
+                return self.records[fp]
+            # Keep pre-upgrade IDs: old ledgers used rule/component/line.
+            # Match a legacy record by stable semantic fields without rewriting its key.
+            rule = str(issue.get("rule") or "").strip().lower()
+            component = str(issue.get("component") or "").strip().replace("\\", "/").lower()
+            message = re.sub(r"\s+", " ", str(issue.get("message") or "").strip().lower())
+            for historical in self.records.values():
+                if (historical.rule.strip().lower() == rule
+                        and historical.component.strip().replace("\\", "/").lower() == component
+                        and re.sub(r"\s+", " ", historical.message.strip().lower()) == message):
+                    return historical
+            risk_info = classify_issue_risk(issue)
+            rec = IssueRecord(
+                id=fp,
+                rule=str(issue.get("rule", "")).strip(),
+                component=str(issue.get("component", "")).strip(),
+                message=str(issue.get("message", "")).strip(),
+                line=issue.get("line") if isinstance(issue.get("line"), int) else None,
+                risk=risk_info["risk"],
+                policy_action=risk_info["policy_action"],
+                status=IssueStatus.TRIAGED.value,
+            )
+            rec.history.append({"at": rec.updated_at, "from": None, "to": rec.status})
+            self.records[fp] = rec
+            self._save_unlocked()
+            return rec
 
     def should_process(self, issue_id: str) -> bool:
         rec = self.records.get(issue_id)
@@ -166,6 +221,9 @@ class IssueMemoryLedger:
             return True
         return rec.status not in {
             IssueStatus.VERIFIED.value,
+            IssueStatus.TESTS_PASSED.value,
+            IssueStatus.PR_CREATED.value,
+            IssueStatus.ESCALATED.value,
             IssueStatus.BLOCKED.value,
             IssueStatus.DEFERRED.value,
         }
@@ -179,17 +237,21 @@ class IssueMemoryLedger:
         last_error: Optional[str] = None,
         branch: Optional[str] = None,
     ) -> IssueRecord:
-        rec = self.records[issue_id]
-        rec.status = status.value
-        if attempts is not None:
-            rec.attempts = attempts
-        if last_error is not None:
-            rec.last_error = last_error[:1000]
-        if branch is not None:
-            rec.branch = branch
-        rec.updated_at = datetime.now(timezone.utc).isoformat()
-        self.save()
-        return rec
+        with self._exclusive():
+            self.load()
+            rec = self.records[issue_id]
+            previous = rec.status
+            rec.status = status.value
+            if attempts is not None:
+                rec.attempts = attempts
+            if last_error is not None:
+                rec.last_error = last_error[:1000]
+            if branch is not None:
+                rec.branch = branch
+            rec.updated_at = datetime.now(timezone.utc).isoformat()
+            rec.history.append({"at": rec.updated_at, "from": previous, "to": rec.status})
+            self._save_unlocked()
+            return rec
 
     def summary(self) -> Dict[str, int]:
         counts: Dict[str, int] = {s.value: 0 for s in IssueStatus}

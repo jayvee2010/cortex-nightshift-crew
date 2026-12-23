@@ -213,6 +213,8 @@ def test_remediation_loop_blocks_pr_when_tests_fail(tmp_path: Path):
 
     def fake_cmd(cmd: list[str], cwd: Path):
         calls.append(cmd)
+        if cmd[:3] == ["git", "status", "--porcelain"]:
+            return 0, " M backend/foo.py"
         if "pytest" in cmd:
             return 1, "1 failed"
         return 0, "ok"
@@ -383,10 +385,11 @@ def test_remediation_loop_blocks_critical_and_defers_high(tmp_path):
     assert ledger.summary()["deferred"] == 1
 
 
-def test_remediation_loop_self_heals_on_second_attempt(tmp_path):
+def test_remediation_loop_self_heals_on_second_attempt(tmp_path, monkeypatch):
     from backend.nightshift.issue_memory import IssueMemoryLedger
     from backend.nightshift.remediation_loop import remediate_sonar_issue
 
+    monkeypatch.setattr("backend.nightshift.remediation_loop.shutil.which", lambda name: None)
     ledger = IssueMemoryLedger(tmp_path / "ledger.json")
     prompts = []
     pytest_attempts = {"n": 0}
@@ -396,6 +399,8 @@ def test_remediation_loop_self_heals_on_second_attempt(tmp_path):
         return {"executed": True, "status": "ok"}
 
     def fake_cmd(cmd, cwd):
+        if cmd[:3] == ["git", "status", "--porcelain"]:
+            return 0, " M src/adapters/sonar.ts"
         if "pytest" in cmd:
             pytest_attempts["n"] += 1
             if pytest_attempts["n"] == 1:
@@ -413,5 +418,5 @@ def test_remediation_loop_self_heals_on_second_attempt(tmp_path):
     )
     assert res["attempts"] == 2
     assert "AssertionError: expected True got False" in prompts[1]
-    assert ledger.summary()["verified"] == 1
+    assert ledger.summary()["tests_passed"] == 1
 
