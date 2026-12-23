@@ -222,7 +222,11 @@ def remediate_sonar_issue(
             last_failure_detail = test_out
             continue
 
-        sec_rc, sec_out = cmd_runner(["python", "-m", "backend.scripts.scan_secrets"], workspace)
+        # The target may be an unrelated repository without the CORTEX backend.
+        # Invoke the trusted CORTEX scanner from the orchestrator checkout.
+        sec_rc, sec_out = cmd_runner(
+            ["python", "-m", "backend.nightshift.scan_workspace", str(candidate)], REPO_ROOT
+        )
         if sec_rc != 0:
             last_failure_status = "rejected_secret_scan_failed"
             last_failure_detail = sec_out
