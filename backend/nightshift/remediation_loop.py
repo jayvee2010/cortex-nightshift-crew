@@ -35,8 +35,16 @@ def _safe_branch_name(rule: str, component: str) -> str:
 
 
 def _default_run_cmd(cmd: list[str], cwd: Path) -> tuple[int, str]:
-    proc = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True, check=False, shell=False)
-    return proc.returncode, (proc.stdout + "\n" + proc.stderr)[-1500:]
+    try:
+        proc = subprocess.run(
+            cmd, cwd=str(cwd), capture_output=True, text=True,
+            check=False, shell=False, timeout=120,
+        )
+        return proc.returncode, (proc.stdout + "\n" + proc.stderr)[-1500:]
+    except subprocess.TimeoutExpired:
+        return 124, "Command timed out; external side effects must be reconciled before retry."
+    except OSError as exc:
+        return 127, f"Command could not start: {type(exc).__name__}"
 
 
 def remediate_sonar_issue(
@@ -118,6 +126,11 @@ def remediate_sonar_issue(
             or expected.startswith(".git/") or expected == ".git"):
         return {"status": "blocked_invalid_target_path", "pr_opened": False}
     workspace = Path(tempfile.mkdtemp(prefix="cortex-nightshift-worktree-"))
+    target = (workspace / expected).resolve()
+    try:
+        target.relative_to(workspace.resolve())
+    except ValueError:
+        return {"status": "blocked_symlink_or_outside_target", "pr_opened": False}
     rc, out = cmd_runner(["git", "worktree", "add", "--detach", str(workspace), "HEAD"], repo_root)
     if rc != 0:
         return {"status": "error_worktree_create", "detail": out, "pr_opened": False, "workspace": str(workspace)}
@@ -169,6 +182,11 @@ def remediate_sonar_issue(
         if status_rc != 0 or not changed or any(path != expected for path in changed):
             last_failure_status = "rejected_unapproved_diff"
             last_failure_detail = "Diff includes no approved edits or changes outside the finding target."
+            break
+        diff_rc, diff_out = cmd_runner(["git", "diff", "--check", "--", expected], workspace)
+        if diff_rc != 0:
+            last_failure_status = "rejected_invalid_diff"
+            last_failure_detail = diff_out
             break
         test_rc, test_out = cmd_runner(["python", "-m", "pytest", "backend/tests/test_nightshift.py", "-q"], workspace)
         if test_rc != 0:
