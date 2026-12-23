@@ -19,7 +19,20 @@ function atomicJson(path: string, value: unknown): void {
 }
 
 function event(dir: string, kind: string, data: object = {}): void {
-  appendFileSync(join(dir, "events.jsonl"), JSON.stringify({ at: new Date().toISOString(), kind, ...data }) + "\n");
+  const path = join(dir, "events.jsonl");
+  const previous = existsSync(path) ? readFileSync(path, "utf8") : "";
+  // Replaying a step whose side effect completed immediately before a crash
+  // must not append an identical event a second time. Never truncate evidence.
+  if (previous && !previous.endsWith("\n")) throw new Error("Incomplete event journal; manual reconciliation required");
+  const identity = JSON.stringify({ kind, ...data });
+  if (previous.split("\n").some(line => {
+    if (!line) return false;
+    try {
+      const { at, ...record } = JSON.parse(line);
+      return JSON.stringify(record) === identity;
+    } catch { return false; }
+  })) return;
+  appendFileSync(path, JSON.stringify({ at: new Date().toISOString(), kind, ...data }) + "\n");
 }
 
 export function verifyReport(summary: string, report: string): boolean {
@@ -80,9 +93,19 @@ function createRunner(dir: string, options: Options = {}) {
         if (summary === "All documented scripts exist.") return { status: "skipped", proposal: null };
         const outputDir = join(dir, "tirion-proposal");
         const reportPath = join(outputDir, "result.json");
+        const intentPath = join(dir, "tirion-attempt.json");
+        // Record the intent BEFORE starting a non-idempotent external worker.
+        // If the process dies before it records the result, fail closed rather
+        // than executing Tirion a second time with unknown prior side effects.
         const report = existsSync(reportPath)
           ? JSON.parse(readFileSync(reportPath, "utf8"))
-          : await proposeDocsWithTirion(options.sourceDir ?? dir, outputDir, worker);
+          : await (async () => {
+              if (existsSync(intentPath)) throw new Error("Tirion attempt outcome uncertain; human reconciliation required before retry");
+              atomicJson(intentPath, { at: new Date().toISOString(),
+                sourceDir: resolve(options.sourceDir ?? dir), profile: worker.profile,
+                model: worker.model, outputDir });
+              return proposeDocsWithTirion(options.sourceDir ?? dir, outputDir, worker);
+            })();
         event(dir, "tirion.completed", { status: report.status, sessionId: report.sessionId });
         if (report.status !== "verified" || !existsSync(join(outputDir, "README.proposed.md"))) {
           throw new Error(`Tirion proposal failed: ${report.status}`);
