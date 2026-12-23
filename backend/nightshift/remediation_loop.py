@@ -9,6 +9,8 @@ Safety invariants:
 from __future__ import annotations
 
 import hashlib
+import tempfile
+from pathlib import PurePosixPath
 import re
 import shutil
 import subprocess
@@ -108,10 +110,21 @@ def remediate_sonar_issue(
             "pr_opened": False,
         }
 
-    # 1. Create isolated branch
-    rc, out = cmd_runner(["git", "checkout", "-B", branch], repo_root)
+    # An independent Git worktree prevents Tirion from switching or altering the operator's checkout.
+    # Never reuse a pre-existing fix branch; an interrupted external action requires human reconciliation.
+    expected = component.split(":", 1)[-1].replace("\\\\", "/")
+    approved = PurePosixPath(expected)
+    if (not expected or approved.is_absolute() or ".." in approved.parts
+            or expected.startswith(".git/") or expected == ".git"):
+        return {"status": "blocked_invalid_target_path", "pr_opened": False}
+    workspace = Path(tempfile.mkdtemp(prefix="cortex-nightshift-worktree-"))
+    rc, out = cmd_runner(["git", "worktree", "add", "--detach", str(workspace), "HEAD"], repo_root)
     if rc != 0:
-        return {"status": "error_branch_create", "branch": branch, "detail": out, "pr_opened": False}
+        return {"status": "error_worktree_create", "detail": out, "pr_opened": False, "workspace": str(workspace)}
+    rc, out = cmd_runner(["git", "switch", "-c", branch], workspace)
+    if rc != 0:
+        return {"status": "error_branch_create", "branch": branch, "detail": out, "pr_opened": False, "workspace": str(workspace)}
+
 
     # 2. Self-healing loop: invoke Tirion, verify tests + secrets, feed exact failure back on retry
     last_failure_detail = ""
@@ -130,9 +143,8 @@ def remediate_sonar_issue(
                 f"{last_failure_detail[-800:]}\nFix the failure cleanly without disabling tests or scanners."
             )
         )
-        tirion_res = tirion_runner(prompt, cwd=repo_root)
+        tirion_res = tirion_runner(prompt, cwd=workspace)
         if not tirion_res.get("executed") or tirion_res.get("status") != "ok":
-            cmd_runner(["git", "checkout", "main"], repo_root)
             if record and ledger:
                 ledger.transition(
                     record.id,
@@ -150,13 +162,21 @@ def remediate_sonar_issue(
                 "pr_opened": False,
             }
 
-        test_rc, test_out = cmd_runner(["python", "-m", "pytest", "backend/tests/test_nightshift.py", "-q"], repo_root)
+        # Only the Sonar finding's target file may be staged. Reject unrelated edits,
+        # including untracked files. This is stricter than blanket git add -A.
+        status_rc, status_out = cmd_runner(["git", "status", "--porcelain", "--untracked-files=all"], workspace)
+        changed = [line[3:] for line in status_out.splitlines() if len(line) >= 4]
+        if status_rc != 0 or not changed or any(path != expected for path in changed):
+            last_failure_status = "rejected_unapproved_diff"
+            last_failure_detail = "Diff includes no approved edits or changes outside the finding target."
+            break
+        test_rc, test_out = cmd_runner(["python", "-m", "pytest", "backend/tests/test_nightshift.py", "-q"], workspace)
         if test_rc != 0:
             last_failure_status = "rejected_tests_failed"
             last_failure_detail = test_out
             continue
 
-        sec_rc, sec_out = cmd_runner(["python", "-m", "backend.scripts.scan_secrets"], repo_root)
+        sec_rc, sec_out = cmd_runner(["python", "-m", "backend.scripts.scan_secrets"], workspace)
         if sec_rc != 0:
             last_failure_status = "rejected_secret_scan_failed"
             last_failure_detail = sec_out
@@ -167,7 +187,6 @@ def remediate_sonar_issue(
         break
 
     if last_failure_status:
-        cmd_runner(["git", "checkout", "main"], repo_root)
         if record and ledger:
             ledger.transition(
                 record.id,
@@ -185,13 +204,15 @@ def remediate_sonar_issue(
             "pr_opened": False,
         }
 
+    # Local tests and secrets scanning do not validate the candidate SonarQube revision.
+    # Record an honest intermediate state, never a fabricated VERIFIED outcome.
     if record and ledger:
-        ledger.transition(record.id, IssueStatus.VERIFIED, attempts=attempts_used, last_error="", branch=branch)
+        ledger.transition(record.id, IssueStatus.TESTS_PASSED, attempts=attempts_used, last_error="", branch=branch)
 
     # 3. Open draft PR only after both gates pass
     if not shutil.which("gh"):
         return {
-            "status": "verified_no_gh_cli",
+            "status": "tests_passed_sonar_pending_no_gh",
             "branch": branch,
             "attempts": attempts_used,
             "risk": risk_info["risk"],
@@ -199,8 +220,10 @@ def remediate_sonar_issue(
         }
 
     commit_msg = f"fix(sonar): address {rule} in {component.split(':')[-1]}"
-    cmd_runner(["git", "add", "-A"], repo_root)
-    c_rc, _ = cmd_runner(["git", "commit", "-m", commit_msg], repo_root)
+    add_rc, add_out = cmd_runner(["git", "add", "--", expected], workspace)
+    if add_rc != 0:
+        return {"status": "error_stage_failed", "detail": add_out, "pr_opened": False}
+    c_rc, _ = cmd_runner(["git", "commit", "-m", commit_msg], workspace)
     if c_rc != 0:
         return {
             "status": "no_changes_to_commit",
@@ -210,7 +233,7 @@ def remediate_sonar_issue(
             "pr_opened": False,
         }
 
-    p_rc, p_out = cmd_runner(["git", "push", "-u", "origin", branch], repo_root)
+    p_rc, p_out = cmd_runner(["git", "push", "-u", "origin", branch], workspace)
     if p_rc != 0:
         return {"status": "error_push_failed", "branch": branch, "detail": p_out, "pr_opened": False}
 
@@ -223,12 +246,14 @@ def remediate_sonar_issue(
             "--title",
             commit_msg,
             "--body",
-            f"Automated Night Shift fix via **Tirion** for `{rule}` (risk: `{risk_info['risk']}`, attempts: `{attempts_used}`).\n\n- `pytest`: PASS\n- `scan_secrets`: PASS\n\nPlease review and confirm the SonarQube quality gate before merging.",
+            f"Automated Night Shift proposed fix via **Tirion** for `{rule}` (risk: `{risk_info['risk']}`, attempts: `{attempts_used}`).\n\n- `pytest`: PASS\n- `scan_secrets`: PASS\n\nSonarQube analysis of this candidate revision is PENDING. Do not merge until the required quality gate and review pass.",
         ],
-        repo_root,
+        workspace,
     )
+    if pr_rc == 0 and record and ledger:
+        ledger.transition(record.id, IssueStatus.PR_CREATED, attempts=attempts_used, branch=branch)
     return {
-        "status": "draft_pr_opened" if pr_rc == 0 else "error_pr_create",
+        "status": "draft_pr_opened_sonar_pending" if pr_rc == 0 else "error_pr_create",
         "branch": branch,
         "attempts": attempts_used,
         "risk": risk_info["risk"],

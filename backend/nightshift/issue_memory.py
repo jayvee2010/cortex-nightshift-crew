@@ -34,6 +34,8 @@ class IssueStatus(str, Enum):
     TRIAGED = "triaged"
     FIXING = "fixing"
     VERIFIED = "verified"
+    TESTS_PASSED = "tests_passed"
+    PR_CREATED = "pr_created"
     BLOCKED = "blocked"
     DEFERRED = "deferred"
     ESCALATED = "escalated"
@@ -209,6 +211,7 @@ class IssueMemoryLedger:
             return True
         return rec.status not in {
             IssueStatus.VERIFIED.value,
+            IssueStatus.PR_CREATED.value,
             IssueStatus.BLOCKED.value,
             IssueStatus.DEFERRED.value,
         }
