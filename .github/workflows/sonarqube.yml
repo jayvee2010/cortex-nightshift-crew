@@ -32,7 +32,7 @@ jobs:
           python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.txt
 
       - name: Run Python tests with coverage
-        run: python -m pytest backend/tests/test_nightshift.py backend/tests/test_issue_memory_durability.py backend/tests/test_remediation_safety.py backend/tests/test_runner_remediation.py backend/tests/test_runner_recovery.py backend/tests/test_morning_report_accurate.py backend/tests/test_tirion_session_evidence.py --cov=backend --cov-report=xml:coverage.xml -v
+        run: python -m pytest backend/tests/test_nightshift.py backend/tests/test_issue_memory_durability.py backend/tests/test_remediation_safety.py backend/tests/test_runner_remediation.py backend/tests/test_runner_recovery.py backend/tests/test_morning_report_accurate.py backend/tests/test_tirion_session_evidence.py backend/tests/test_candidate_verification.py --cov=backend --cov-report=xml:coverage.xml -v
 
       - name: Run secret scanner
         run: python -m backend.scripts.scan_secrets
