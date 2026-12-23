@@ -221,7 +221,9 @@ class IssueMemoryLedger:
             return True
         return rec.status not in {
             IssueStatus.VERIFIED.value,
+            IssueStatus.TESTS_PASSED.value,
             IssueStatus.PR_CREATED.value,
+            IssueStatus.ESCALATED.value,
             IssueStatus.BLOCKED.value,
             IssueStatus.DEFERRED.value,
         }
