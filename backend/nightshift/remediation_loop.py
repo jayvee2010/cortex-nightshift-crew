@@ -134,14 +134,18 @@ def remediate_sonar_issue(
             or expected.startswith(".git/") or expected == ".git"):
         return {"status": "blocked_invalid_target_path", "pr_opened": False}
     workspace = Path(tempfile.mkdtemp(prefix="cortex-nightshift-worktree-"))
-    target = (workspace / expected).resolve()
-    try:
-        target.relative_to(workspace.resolve())
-    except ValueError:
-        return {"status": "blocked_symlink_or_outside_target", "pr_opened": False}
     rc, out = cmd_runner(["git", "worktree", "add", "--detach", str(workspace), "HEAD"], repo_root)
     if rc != 0:
         return {"status": "error_worktree_create", "detail": out, "pr_opened": False, "workspace": str(workspace)}
+    # Validate AFTER checkout populates the worktree. Before checkout, a
+    # tracked symlink could not yet be detected and might escape the sandbox.
+    candidate = workspace / expected
+    try:
+        candidate.resolve().relative_to(workspace.resolve())
+        if candidate.is_symlink():
+            raise ValueError("Tracked symlink is not an approved editing target")
+    except ValueError:
+        return {"status": "blocked_symlink_or_outside_target", "pr_opened": False, "workspace": str(workspace)}
     rc, out = cmd_runner(["git", "switch", "-c", branch], workspace)
     if rc != 0:
         return {"status": "error_branch_create", "branch": branch, "detail": out, "pr_opened": False, "workspace": str(workspace)}
