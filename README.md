@@ -195,6 +195,8 @@ Instead of a wall of agent chatter, CORTEX aims to answer four questions:
 ~~~bash
 git clone https://github.com/jayvee2010/cortex-nightshift-crew.git
 cd cortex-nightshift-crew
+# The recovery/safety improvements are currently under review, not on main.
+git switch fix/omega-durable-resume
 
 npm ci --ignore-scripts
 npm run typecheck
@@ -206,7 +208,7 @@ python -m pip install -r requirements.txt
 python -m pytest backend/tests/test_nightshift.py backend/tests/test_issue_memory_durability.py backend/tests/test_remediation_safety.py -v
 ~~~
 
-Open [index.html](index.html) in your browser for the read-only Shift Desk. If you want the latest unmerged reliability changes, check out the [draft development branch](https://github.com/jayvee2010/cortex-nightshift-crew/tree/fix/omega-durable-resume) first.
+Open [index.html](index.html) in your browser for the read-only Shift Desk. The recovery improvements are on the [draft development branch](https://github.com/jayvee2010/cortex-nightshift-crew/tree/fix/omega-durable-resume), not yet merged into main.
 
 </details>
 
