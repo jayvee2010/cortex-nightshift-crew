@@ -253,7 +253,16 @@ def run_single_cycle(
                 f"report any code-quality issues for {service} without bypassing CORTEX policies."
                 f"{issue_hint}"
             )
-            state["tirion"] = run_tirion_prompt(tirion_prompt)
+            # Persist the non-idempotent external call before executing it.
+            # An uncertain exit must never silently invoke Tirion again.
+            if state.get("tirion", {}).get("status") == "in_progress":
+                state["tirion"] = {
+                    "executed": False, "status": "blocked_uncertain_previous_handoff"
+                }
+            else:
+                state["tirion"] = {"executed": False, "status": "in_progress"}
+                _save_checkpoint(checkpoint_path, state)
+                state["tirion"] = run_tirion_prompt(tirion_prompt)
         else:
             state["tirion"] = {
                 "executed": False,
@@ -289,6 +298,8 @@ def run_single_cycle(
     audit = state["audit"]
     current_status = audit.get("status", "ok")
     if state.get("omega", {}).get("status") != "completed":
+        current_status = "degraded"
+    if enable_tirion and not enable_remediation and state.get("tirion", {}).get("status") != "ok":
         current_status = "degraded"
     if enable_remediation and state.get("remediation", {}).get("status", "").startswith("blocked"):
         current_status = "degraded"

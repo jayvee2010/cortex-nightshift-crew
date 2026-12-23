@@ -97,3 +97,27 @@ def test_uncertain_omega_dispatch_never_retries(tmp_path: Path):
     assert entry["omega"]["status"] == "blocked_uncertain_previous_dispatch"
     assert entry["status"] == "degraded"
     assert entry["resumed_from_checkpoint"] is True
+
+def test_uncertain_standalone_tirion_never_retries(tmp_path: Path):
+    checkpoint = tmp_path / "checkpoint.json"
+    state = {
+        "cycle_id": "NS-tirion-uncertain", "started_at": "2026-12-23T00:00:00Z",
+        "service": "fixture-target", "completed_steps": [
+            "telemetry_audit", "policy_check", "omega_dispatch"
+        ], "cycle_complete": False,
+        "audit": {"status": "ok", "summary": "Before crash"},
+        "integrations": {}, "omega": {"dispatched": True, "status": "completed"},
+        "tirion": {"status": "in_progress", "executed": False},
+        "sonarqube": {"quality_gate": "UNKNOWN", "top_issues": []}
+    }
+    checkpoint.write_text(json.dumps(state), encoding="utf-8")
+    with patch("backend.nightshift.runner.run_tirion_prompt") as worker:
+        entry = run_single_cycle(
+            checkpoint_path=checkpoint, log_path=tmp_path / "run.jsonl",
+            report_path=tmp_path / "report.md", omega_bridge=CompletedOmega(),
+            enable_tirion=True
+        )
+    worker.assert_not_called()
+    assert entry["status"] == "degraded"
+    assert entry["tirion"]["status"] == "blocked_uncertain_previous_handoff"
+    assert entry["resumed_from_checkpoint"] is True
