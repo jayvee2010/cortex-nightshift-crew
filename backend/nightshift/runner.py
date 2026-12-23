@@ -224,7 +224,17 @@ def run_single_cycle(
                 f"Night Shift cycle {cycle_id}: verify health and policy invariants for "
                 f"{service}. Summary: {state['audit'].get('summary', '')}"
             )
-            state["omega"] = bridge.dispatch_cycle(goal=goal)
+            # A live Omega dispatch is an external action. Persist the intent
+            # first; if the process dies before the result is saved, do not
+            # dispatch a second run with an unknown prior outcome.
+            if state.get("omega", {}).get("status") == "in_progress":
+                state["omega"] = {
+                    "dispatched": False, "status": "blocked_uncertain_previous_dispatch"
+                }
+            else:
+                state["omega"] = {"dispatched": False, "status": "in_progress"}
+                _save_checkpoint(checkpoint_path, state)
+                state["omega"] = bridge.dispatch_cycle(goal=goal)
         completed.append("omega_dispatch")
         state["updated_at"] = _now_iso()
         _save_checkpoint(checkpoint_path, state)
@@ -278,7 +288,7 @@ def run_single_cycle(
 
     audit = state["audit"]
     current_status = audit.get("status", "ok")
-    if state.get("omega", {}).get("status") in ("error", "timeout", "failed"):
+    if state.get("omega", {}).get("status") != "completed":
         current_status = "degraded"
     if enable_remediation and state.get("remediation", {}).get("status", "").startswith("blocked"):
         current_status = "degraded"
