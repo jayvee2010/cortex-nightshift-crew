@@ -66,3 +66,21 @@ def test_legacy_record_preserved_when_line_moves(tmp_path):
     assert recovered.id == old_id
     assert not ledger.should_process(recovered.id)
     assert len(IssueMemoryLedger(path).records) == 1
+
+def test_new_source_fingerprint_generates_new_issue(tmp_path):
+    path = tmp_path / "issues.json"
+    ledger = IssueMemoryLedger(path)
+    first = ledger.register({
+        "rule": "docs:missing-script", "repository": "org/repo",
+        "component": "org:README.md", "message": "missing command",
+        "source_fingerprint": "before",
+    })
+    ledger.transition(first.id, IssueStatus.VERIFIED)
+    second = ledger.register({
+        "rule": "docs:missing-script", "repository": "org/repo",
+        "component": "org:README.md", "message": "missing command",
+        "source_fingerprint": "after",
+    })
+    assert first.id != second.id
+    assert ledger.should_process(second.id)
+    assert len(IssueMemoryLedger(path).records) == 2

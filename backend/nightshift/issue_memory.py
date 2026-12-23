@@ -195,6 +195,17 @@ class IssueMemoryLedger:
             component = str(issue.get("component") or "").strip().replace("\\", "/").lower()
             message = re.sub(r"\s+", " ", str(issue.get("message") or "").strip().lower())
             for historical in self.records.values():
+                # Only *old-format* issue IDs qualify for legacy migration.
+                # A newer source-sensitive finding must reopen after its
+                # source fingerprint changes.
+                legacy_component = historical.component.strip().replace("\\", "/").lower()
+                legacy_rule = historical.rule.strip().lower()
+                legacy_line = str(historical.line or "")
+                legacy_id = "NSI-" + hashlib.sha256(
+                    f"{legacy_rule}:{legacy_component}:{legacy_line}".encode("utf-8")
+                ).hexdigest()[:12]
+                if historical.id != legacy_id:
+                    continue
                 if (historical.rule.strip().lower() == rule
                         and historical.component.strip().replace("\\", "/").lower() == component
                         and re.sub(r"\s+", " ", historical.message.strip().lower()) == message):
